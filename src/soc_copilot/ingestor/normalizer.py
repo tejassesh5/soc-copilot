@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from typing import Any
 
 from .models import Alert
 
@@ -13,6 +14,34 @@ _SEVERITY_MAP = {
     "info": "info",
 }
 
+_WAZUH_LEVEL_MAP = {
+    range(0, 4): "info",
+    range(4, 7): "low",
+    range(7, 10): "medium",
+    range(10, 13): "high",
+    range(13, 16): "critical",
+}
+
+_TITLE_MAX = 200
+
+
+def _map_wazuh_level(level: int) -> str:
+    for r, sev in _WAZUH_LEVEL_MAP.items():
+        if level in r:
+            return sev
+    return "unknown"
+
+
+def _flatten(data: dict, prefix: str = "") -> dict[str, Any]:
+    out = {}
+    for k, v in data.items():
+        key = f"{prefix}.{k}" if prefix else k
+        if isinstance(v, dict):
+            out.update(_flatten(v, key))
+        else:
+            out[key] = str(v)
+    return out
+
 
 def normalize(data: dict | str, source: str = "manual") -> Alert:
     if isinstance(data, str):
@@ -23,8 +52,8 @@ def normalize(data: dict | str, source: str = "manual") -> Alert:
 
 
 def _from_text(text: str, source: str) -> Alert:
-    lines = [l.strip() for l in text.strip().splitlines() if l.strip()]
-    title = lines[0][:200] if lines else "Unknown Alert"
+    lines = [line.strip() for line in text.strip().splitlines() if line.strip()]
+    title = lines[0][:_TITLE_MAX] if lines else "Unknown Alert"
     return Alert(
         id=str(uuid.uuid4()),
         title=title,
@@ -44,13 +73,21 @@ def _from_dict(data: dict, source: str) -> Alert:
         or data.get("message")
         or "Unknown Alert"
     )
-    severity_raw = str(data.get("severity") or data.get("level") or "unknown").lower()
-    severity = _SEVERITY_MAP.get(severity_raw, "unknown")
     raw = json.dumps(data, default=str)
-    fields = {k: str(v) for k, v in data.items()}
+    fields = _flatten(data)
+    severity_raw = str(
+        data.get("severity")
+        or data.get("level")
+        or fields.get("rule.level")
+        or "unknown"
+    ).lower()
+    if severity_raw.isdigit():
+        severity = _map_wazuh_level(int(severity_raw))
+    else:
+        severity = _SEVERITY_MAP.get(severity_raw, "unknown")
     return Alert(
         id=str(uuid.uuid4()),
-        title=title[:200],
+        title=title[:_TITLE_MAX],
         source=source,
         severity=severity,
         raw=raw,

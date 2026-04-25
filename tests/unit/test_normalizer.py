@@ -51,3 +51,18 @@ def test_normalize_wazuh_style():
     alert = normalize(data, source="wazuh")
     assert isinstance(alert, Alert)
     assert alert.source == "wazuh"
+    assert alert.title == "Unknown Alert"
+    assert alert.severity == "high"
+    assert alert.fields.get("rule.description") == "SSH brute force"
+
+
+def test_normalize_empty_string():
+    alert = normalize("")
+    assert alert.title == "Unknown Alert"
+    assert alert.severity == "unknown"
+
+
+def test_normalize_title_truncated_at_200():
+    long_title = "A" * 250
+    alert = normalize({"title": long_title})
+    assert len(alert.title) == 200
