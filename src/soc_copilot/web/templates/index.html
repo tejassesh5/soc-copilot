@@ -1,1 +1,119 @@
-<!DOCTYPE html><html><body>soc-copilot</body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>soc-copilot</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen font-mono">
+  <div class="max-w-4xl mx-auto p-6">
+    <div class="flex items-center gap-3 mb-8">
+      <span class="text-2xl font-bold text-cyan-400">soc-copilot</span>
+      <span class="text-xs text-gray-500 bg-gray-800 px-2 py-1 rounded">v0.1.0</span>
+      <span class="text-xs text-gray-500 ml-auto">port 7003</span>
+    </div>
+
+    <!-- Ingest alert -->
+    <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 mb-6" x-data="{ submitting: false, mode: 'paste' }">
+      <h2 class="text-sm font-semibold text-gray-300 mb-4 uppercase tracking-wider">Ingest Alert</h2>
+      <div class="flex gap-3 mb-3">
+        <button @click="mode='paste'"
+          :class="mode==='paste' ? 'bg-cyan-700 text-white' : 'bg-gray-800 text-gray-400'"
+          class="px-3 py-1 text-xs rounded font-semibold">Free-text Paste</button>
+        <button @click="mode='json'"
+          :class="mode==='json' ? 'bg-cyan-700 text-white' : 'bg-gray-800 text-gray-400'"
+          class="px-3 py-1 text-xs rounded font-semibold">JSON Alert</button>
+      </div>
+      <div x-show="mode==='paste'" class="mb-3">
+        <textarea id="paste-input" rows="4" placeholder="Paste alert text here..."
+          class="w-full bg-gray-800 border border-gray-600 rounded px-3 py-2 text-sm focus:outline-none focus:border-cyan-500 resize-none"></textarea>
+      </div>
+      <div x-show="mode==='json'" class="mb-3">
+        <textarea id="json-input" rows="4" placeholder='{"title": "Brute Force", "severity": "high", "src_ip": "10.0.0.1"}'
+          class="w-full bg-gray-800 border border-gray-600 rounded px-3 py-2 text-sm focus:outline-none focus:border-cyan-500 resize-none font-mono"></textarea>
+      </div>
+      <button @click="ingest(mode)" :disabled="submitting"
+        class="px-4 py-1.5 text-xs bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 rounded font-semibold">
+        <span x-show="!submitting">Ingest Alert</span>
+        <span x-show="submitting">Ingesting...</span>
+      </button>
+      <p id="ingest-status" class="text-xs text-gray-400 mt-2"></p>
+
+      <script>
+        async function ingest(mode) {
+          const status = document.getElementById('ingest-status');
+          let body;
+          if (mode === 'paste') {
+            const text = document.getElementById('paste-input').value.trim();
+            if (!text) return;
+            body = { text };
+          } else {
+            try {
+              body = JSON.parse(document.getElementById('json-input').value);
+            } catch(e) {
+              status.textContent = 'Invalid JSON';
+              return;
+            }
+          }
+          const r = await fetch('/api/alerts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(body),
+          });
+          if (r.ok) {
+            const data = await r.json();
+            status.textContent = `Ingested: ${data.title} (${data.id.slice(0,8)}...)`;
+            await loadAlerts();
+          } else {
+            status.textContent = `Error ${r.status}`;
+          }
+        }
+      </script>
+    </div>
+
+    <!-- Alerts list -->
+    <div class="bg-gray-900 border border-gray-700 rounded-lg p-6">
+      <h2 class="text-sm font-semibold text-gray-300 mb-4 uppercase tracking-wider">Alerts</h2>
+      <div id="alerts-list" class="space-y-2">
+        <p class="text-xs text-gray-500">Loading...</p>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const SEVERITY_COLORS = {
+      critical: 'bg-red-900 text-red-300',
+      high: 'bg-orange-900 text-orange-300',
+      medium: 'bg-yellow-900 text-yellow-300',
+      low: 'bg-gray-700 text-gray-300',
+      unknown: 'bg-gray-800 text-gray-400',
+    };
+
+    async function loadAlerts() {
+      const r = await fetch('/api/alerts');
+      const alerts = await r.json();
+      const list = document.getElementById('alerts-list');
+      if (alerts.length === 0) {
+        list.innerHTML = '<p class="text-xs text-gray-600">No alerts yet. Ingest one above or POST to /api/alerts.</p>';
+      } else {
+        list.innerHTML = alerts.map(a => `
+          <a href="/alerts/${a.id}" class="block border border-gray-700 rounded p-3 hover:border-cyan-500 transition-colors">
+            <div class="flex justify-between items-start">
+              <span class="text-sm text-gray-200 font-semibold">${a.title}</span>
+              <div class="flex gap-2 items-center">
+                <span class="text-xs px-2 py-0.5 rounded font-semibold ${SEVERITY_COLORS[a.severity] || SEVERITY_COLORS.unknown}">${a.severity.toUpperCase()}</span>
+                ${a.triaged ? '<span class="text-xs text-green-400">triaged</span>' : '<span class="text-xs text-gray-600">pending</span>'}
+              </div>
+            </div>
+            <div class="text-xs text-gray-500 mt-1">${a.source} · ${new Date(a.created_at).toLocaleString()}</div>
+          </a>
+        `).join('');
+      }
+    }
+
+    loadAlerts();
+  </script>
+</body>
+</html>

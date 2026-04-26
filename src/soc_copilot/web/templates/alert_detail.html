@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Alert — soc-copilot</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3/dist/cdn.min.js"></script>
+</head>
+<body class="bg-gray-950 text-gray-100 min-h-screen font-mono" x-data="alertApp()" x-init="init()">
+  <div class="max-w-4xl mx-auto p-6">
+    <div class="flex items-center gap-3 mb-6">
+      <a href="/" class="text-gray-500 hover:text-gray-300 text-sm">&larr; back</a>
+      <span class="text-lg font-bold text-cyan-400">Alert Detail</span>
+    </div>
+
+    <!-- Alert info -->
+    <div class="bg-gray-900 border border-gray-700 rounded-lg p-4 mb-6" x-show="alert">
+      <div class="flex justify-between items-start mb-2">
+        <p class="font-semibold text-gray-200 text-lg" x-text="alert && alert.title"></p>
+        <span class="text-xs px-2 py-1 rounded font-semibold"
+          :class="severityClass(alert && alert.severity)"
+          x-text="alert && alert.severity.toUpperCase()"></span>
+      </div>
+      <p class="text-xs text-gray-500 mb-3" x-text="alert && `${alert.source} · ${new Date(alert.created_at).toLocaleString()}`"></p>
+      <details class="text-xs">
+        <summary class="text-gray-500 cursor-pointer hover:text-gray-300">Raw alert</summary>
+        <pre class="mt-2 bg-gray-800 p-3 rounded text-gray-400 overflow-auto max-h-48" x-text="alert && alert.raw"></pre>
+      </details>
+    </div>
+
+    <!-- Triage controls -->
+    <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 mb-6" x-show="!triage || !triage.verdict">
+      <h2 class="text-sm font-semibold text-gray-300 mb-4 uppercase tracking-wider">Run Triage</h2>
+      <button @click="runTriage()" :disabled="running"
+        class="px-4 py-1.5 text-xs bg-cyan-700 hover:bg-cyan-600 disabled:opacity-50 rounded font-semibold">
+        <span x-show="!running">Run AI Triage</span>
+        <span x-show="running">Triaging...</span>
+      </button>
+      <p x-show="error" class="text-xs text-red-400 mt-2" x-text="error"></p>
+    </div>
+
+    <!-- Triage result -->
+    <div class="bg-gray-900 border border-gray-700 rounded-lg p-6 mb-6" x-show="triage && triage.verdict">
+      <h2 class="text-sm font-semibold text-gray-300 mb-4 uppercase tracking-wider">Triage Result</h2>
+      <div class="flex items-center gap-3 mb-4">
+        <span class="text-sm font-bold px-3 py-1 rounded"
+          :class="{
+            'bg-red-900 text-red-300': triage && triage.verdict === 'tp',
+            'bg-green-900 text-green-300': triage && triage.verdict === 'fp',
+            'bg-yellow-900 text-yellow-300': triage && triage.verdict === 'needs_review'
+          }"
+          x-text="triage && triage.verdict.toUpperCase()"></span>
+        <span class="text-xs text-gray-500" x-text="triage && `Action: ${triage.suggested_action}`"></span>
+      </div>
+      <p class="text-sm text-gray-300 mb-3" x-text="triage && triage.reasoning"></p>
+      <div x-show="triage && triage.techniques && triage.techniques.length > 0" class="mb-3">
+        <p class="text-xs text-gray-500 mb-1">MITRE Techniques:</p>
+        <div class="flex gap-2 flex-wrap">
+          <template x-for="t in (triage && triage.techniques || [])" :key="t">
+            <span class="text-xs bg-purple-900 text-purple-300 px-2 py-0.5 rounded" x-text="t"></span>
+          </template>
+        </div>
+      </div>
+
+      <!-- Confirm buttons -->
+      <div x-show="triage && !triage.confirmed" class="mt-4 flex gap-3">
+        <button @click="confirm('tp')"
+          class="px-3 py-1.5 text-xs bg-red-800 hover:bg-red-700 rounded font-semibold">
+          Confirm True Positive → detection-forge
+        </button>
+        <button @click="confirm('fp')"
+          class="px-3 py-1.5 text-xs bg-green-800 hover:bg-green-700 rounded font-semibold">
+          Confirm False Positive
+        </button>
+        <button @click="runTriage()"
+          class="px-3 py-1.5 text-xs bg-gray-700 hover:bg-gray-600 rounded font-semibold">
+          Re-triage
+        </button>
+      </div>
+      <div x-show="triage && triage.confirmed" class="mt-4">
+        <span class="text-xs text-green-400">&#10003; Confirmed</span>
+        <span x-show="triage && triage.confirmed_cti_id" class="text-xs text-gray-500 ml-2"
+          x-text="triage && `→ CTI ${triage.confirmed_cti_id}`"></span>
+      </div>
+      <p x-show="error" class="text-xs text-red-400 mt-2" x-text="error"></p>
+    </div>
+  </div>
+
+  <script>
+    function alertApp() {
+      const alertId = window.location.pathname.split('/').pop();
+      return {
+        alert: null, triage: null, running: false, error: '',
+
+        severityClass(s) {
+          return {
+            critical: 'bg-red-900 text-red-300',
+            high: 'bg-orange-900 text-orange-300',
+            medium: 'bg-yellow-900 text-yellow-300',
+            low: 'bg-gray-700 text-gray-300',
+          }[s] || 'bg-gray-800 text-gray-400';
+        },
+
+        async init() {
+          const r = await fetch(`/api/alerts/${alertId}`);
+          if (!r.ok) return;
+          const data = await r.json();
+          this.alert = data;
+          this.triage = data.triage;
+        },
+
+        async runTriage() {
+          this.running = true; this.error = '';
+          try {
+            const r = await fetch(`/api/alerts/${alertId}/triage`, { method: 'POST' });
+            if (!r.ok) { this.error = `Error ${r.status}`; return; }
+            this.triage = await r.json();
+          } catch(e) { this.error = String(e); }
+          finally { this.running = false; }
+        },
+
+        async confirm(verdict) {
+          this.error = '';
+          const r = await fetch(`/api/alerts/${alertId}/confirm`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ verdict }),
+          });
+          if (r.ok) {
+            const data = await r.json();
+            this.triage = { ...this.triage, confirmed: true, confirmed_cti_id: data.confirmed_cti_id };
+          } else if (r.status === 503) {
+            this.error = 'detection-forge unavailable — TP not promoted';
+          } else {
+            this.error = `Error ${r.status}`;
+          }
+        }
+      };
+    }
+  </script>
+</body>
+</html>
